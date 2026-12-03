@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>우리 반 한 줄 소통 칠판</title>
+  <!-- 디자인을 예쁘게 만들어주는 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 슈파베이스(Supabase) 연결 라이브러리 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap');
+    body {
+      font-family: 'Noto Sans KR', sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-800">
+
+  <div class="max-w-2xl mx-auto px-4 py-8">
+    <!-- 상단 헤더 -->
+    <header class="text-center mb-8">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium mb-3 bg-slate-200 text-slate-700" id="status-badge">
+        <span class="w-2 h-2 rounded-full bg-slate-400" id="status-dot"></span>
+        <span id="status-text">슈파베이스 연결 확인 중...</span>
+      </div>
+      <h1 class="text-3xl font-bold text-slate-900 tracking-tight">🏫 우리 반 한 줄 소통 칠판</h1>
+      <p class="text-slate-500 mt-2 text-sm">
+        깃허브(화면)와 슈파베이스(데이터베이스) 연동 실험실
+      </p>
+    </header>
+
+    <!-- 설정 안내 / 에러 알림 박스 (평소에는 숨겨져 있음) -->
+    <div id="alert-box" class="hidden mb-6 p-4 rounded-xl border text-sm leading-relaxed"></div>
+
+    <!-- 글쓰기 카드 -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mb-8">
+      <form id="message-form" class="space-y-4">
+        <div>
+          <label for="nickname" class="block text-sm font-medium text-slate-700 mb-1">
+            닉네임 (실명 대신 별명을 써보세요)
+          </label>
+          <input
+            type="text"
+            id="nickname"
+            maxlength="20"
+            placeholder="예: 3반 호랑이, 수학 좋아하는 민수"
+            required
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition"
+          />
+        </div>
+
+        <div>
+          <label for="content" class="block text-sm font-medium text-slate-700 mb-1">
+            한 줄 메시지
+          </label>
+          <textarea
+            id="content"
+            rows="3"
+            maxlength="200"
+            placeholder="친구들이나 선생님에게 남기고 싶은 말을 적어보세요! (최대 200자)"
+            required
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition resize-none"
+          ></textarea>
+        </div>
+
+        <button
+          type="submit"
+          id="submit-btn"
+          class="w-full bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold py-3 px-4 rounded-xl transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          📌 칠판에 붙이기
+        </button>
+      </form>
+    </section>
+
+    <!-- 게시글 목록 헤더 -->
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-lg font-bold text-slate-800">
+        붙어있는 쪽지 <span id="message-count" class="text-emerald-600 ml-1">0</span>
+      </h2>
+      <button
+        id="refresh-btn"
+        type="button"
+        class="text-sm text-slate-600 hover:text-emerald-600 font-medium flex items-center gap-1 px-3 py-1.5 rounded-lg hover:bg-slate-100 transition"
+      >
+        🔄 새로고침
+      </button>
+    </div>
+
+    <!-- 게시글 목록이 그려지는 영역 -->
+    <div id="message-list" class="space-y-3">
+      <div class="text-center py-10 text-slate-400 text-sm">
+        쪽지를 불러오는 중입니다...
+      </div>
+    </div>
+
+    <!-- 하단 안내 -->
+    <footer class="mt-12 text-center text-xs text-slate-400">
+      <p>부적절한 글은 선생님이 Supabase 관리자 화면(Table Editor)에서 직접 삭제할 수 있습니다.</p>
+    </footer>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 👇 선생님이 수정하실 곳은 딱 아래 2줄뿐입니다!
+    // 따옴표('')는 지우지 마시고, 따옴표 안쪽의 한글 안내 문구만 바꿔주세요.
+    // =========================================================================
+    const SUPABASE_URL = 'https://lnfuaajmntmhcmxwycnq.supabase.co/rest/v1/';
+    const SUPABASE_KEY = 'sb_publishable_t7Gnb0rofiA_VxCHfs4aDg_UQVTrRqs';
+    // =========================================================================
+    // 👆 여기까지만 수정하시면 됩니다! 아래 코드는 건드리지 않으셔도 됩니다.
+    // =========================================================================
+
+    const statusBadge = document.getElementById('status-badge');
+    const statusDot = document.getElementById('status-dot');
+    const statusText = document.getElementById('status-text');
+    const alertBox = document.getElementById('alert-box');
+    const messageForm = document.getElementById('message-form');
+    const nicknameInput = document.getElementById('nickname');
+    const contentInput = document.getElementById('content');
+    const submitBtn = document.getElementById('submit-btn');
+    const refreshBtn = document.getElementById('refresh-btn');
+    const messageList = document.getElementById('message-list');
+    const messageCount = document.getElementById('message-count');
+
+    let supabaseClient = null;
+
+    // 상태 배지 업데이트 함수
+    function setStatus(type, text) {
+      statusText.textContent = text;
+      if (type === 'ok') {
+        statusBadge.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium mb-3 bg-emerald-100 text-emerald-800';
+        statusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+      } else if (type === 'error') {
+        statusBadge.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium mb-3 bg-rose-100 text-rose-800';
+        statusDot.className = 'w-2 h-2 rounded-full bg-rose-500';
+      } else {
+        statusBadge.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium mb-3 bg-amber-100 text-amber-800';
+        statusDot.className = 'w-2 h-2 rounded-full bg-amber-500';
+      }
+    }
+
+    // 안내/오류 메시지 표시 함수
+    function showAlert(title, detail, isWarning = false) {
+      alertBox.classList.remove('hidden');
+      alertBox.className = isWarning
+        ? 'mb-6 p-4 rounded-xl border text-sm leading-relaxed bg-amber-50 border-amber-200 text-amber-900'
+        : 'mb-6 p-4 rounded-xl border text-sm leading-relaxed bg-rose-50 border-rose-200 text-rose-900';
+      alertBox.innerHTML = `<strong class="block mb-1">${title}</strong><span>${detail}</span>`;
+    }
+
+    function hideAlert() {
+      alertBox.classList.add('hidden');
+    }
+
+    // 날짜를 보기 좋은 한국 시간으로 변환
+    function formatKoreanDate(isoString) {
+      const date = new Date(isoString);
+      return date.toLocaleString('ko-KR', {
+        month: 'long',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    }
+
+    // 1. 슈파베이스 초기화 확인
+    function initSupabase() {
+      if (
+        !SUPABASE_URL ||
+        !SUPABASE_KEY ||
+        SUPABASE_URL.includes('여기에_') ||
+        SUPABASE_KEY.includes('여기에_')
+      ) {
+        setStatus('warn', '연결 설정이 필요합니다');
+        showAlert(
+          '⚙️ 아직 슈파베이스 주소와 키를 입력하지 않으셨어요!',
+          '깃허브의 index.html 파일에서 SUPABASE_URL과 SUPABASE_KEY 2줄을 선생님의 슈파베이스 정보로 바꿔주시면 바로 작동합니다.',
+          true
+        );
+        messageList.innerHTML = `
+          <div class="text-center py-10 text-slate-400 text-sm bg-white rounded-2xl border border-dashed border-slate-300">
+            연결이 완료되면 여기에 쪽지가 표시됩니다.
+          </div>
+        `;
+        submitBtn.disabled = true;
+        return false;
+      }
+
+      try {
+        supabaseClient = window.supabase.createClient(SUPABASE_URL.trim(), SUPABASE_KEY.trim());
+        return true;
+      } catch (err) {
+        setStatus('error', '초기화 실패');
+        showAlert('연결 주소 형식이 올바르지 않습니다.', 'SUPABASE_URL이 https:// 로 시작하는지 다시 확인해 주세요.');
+        return false;
+      }
+    }
+
+    // 2. 슈파베이스에서 글 목록 불러오기 (SELECT)
+    async function loadMessages() {
+      if (!supabaseClient) return;
+
+      const { data, error } = await supabaseClient
+        .from('messages')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (error) {
+        console.error('불러오기 오류:', error);
+        setStatus('error', '연결 오류 발생');
+
+        if (error.message && error.message.includes('does not exist')) {
+          showAlert(
+            '❌ "messages" 표(테이블)를 찾을 수 없습니다.',
+            '가이드의 1단계 ②번(SQL Editor에서 표 만들기)을 먼저 실행해 주세요.'
+          );
+        } else {
+          showAlert(
+            '❌ 데이터를 불러오지 못했습니다.',
+            `오류 내용: ${error.message} (URL, Publishable 키, 또는 RLS 읽기 정책을 확인해 주세요.)`
+          );
+        }
+        return;
+      }
+
+      hideAlert();
+      setStatus('ok', '슈파베이스 연결 완료');
+      messageCount.textContent = data.length;
+
+      if (data.length === 0) {
+        messageList.innerHTML = `
+          <div class="text-center py-12 text-slate-400 text-sm bg-white rounded-2xl border border-dashed border-slate-300">
+            아직 붙어있는 쪽지가 없어요.<br />첫 번째 쪽지를 남겨보세요! ✨
+          </div>
+        `;
+        return;
+      }
+
+      // 보안(XSS 방지)을 위해 textContent를 사용해 안전하게 화면에 그립니다.
+      messageList.innerHTML = '';
+      data.forEach((item) => {
+        const card = document.createElement('article');
+        card.className = 'bg-white rounded-2xl p-5 shadow-sm border border-slate-200 hover:border-emerald-300 transition';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'flex items-center justify-between mb-2';
+
+        const nickSpan = document.createElement('span');
+        nickSpan.className = 'font-bold text-slate-800 text-sm bg-emerald-50 text-emerald-700 px-2.5 py-0.5 rounded-lg';
+        nickSpan.textContent = item.nickname;
+
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'text-xs text-slate-400';
+        timeSpan.textContent = formatKoreanDate(item.created_at);
+
+        topRow.appendChild(nickSpan);
+        topRow.appendChild(timeSpan);
+
+        const contentP = document.createElement('p');
+        contentP.className = 'text-slate-700 text-sm leading-relaxed whitespace-pre-wrap break-words';
+        contentP.textContent = item.content;
+
+        card.appendChild(topRow);
+        card.appendChild(contentP);
+        messageList.appendChild(card);
+      });
+    }
+
+    // 3. 슈파베이스에 새 글 저장하기 (INSERT)
+    messageForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!supabaseClient) return;
+
+      const nickname = nicknameInput.value.trim();
+      const content = contentInput.value.trim();
+
+      if (!nickname || !content) return;
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = '저장하는 중...';
+
+      const { error } = await supabaseClient
+        .from('messages')
+        .insert([{ nickname, content }]);
+
+      submitBtn.disabled = false;
+      submitBtn.textContent = '📌 칠판에 붙이기';
+
+      if (error) {
+        console.error('저장 오류:', error);
+        showAlert(
+          '❌ 글을 저장하지 못했습니다.',
+          `오류 내용: ${error.message} (슈파베이스 RLS '쓰기 허용' 정책이 잘 적용되었는지 확인해 주세요.)`
+        );
+        return;
+      }
+
+      // 성공 시 입력창 비우고 목록 다시 불러오기
+      contentInput.value = '';
+      await loadMessages();
+    });
+
+    // 새로고침 버튼 클릭
+    refreshBtn.addEventListener('click', () => {
+      loadMessages();
+    });
+
+    // 페이지가 열리면 자동 실행
+    if (initSupabase()) {
+      loadMessages();
+    }
+  </script>
+</body>
+</html>

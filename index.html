@@ -203,7 +203,7 @@
       if (!supabaseClient) return;
 
       const { data, error } = await supabaseClient
-        .from('messages')
+        .from('cl_messages')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(50);
@@ -283,7 +283,7 @@
       submitBtn.textContent = '저장하는 중...';
 
       const { error } = await supabaseClient
-        .from('messages')
+        .from('cl_messages')
         .insert([{ nickname, content }]);
 
       submitBtn.disabled = false;
